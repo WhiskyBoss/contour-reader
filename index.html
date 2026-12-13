@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>等高線判讀訓練 Contour Reader</title>
+<style>
+:root{--bg:#f4efe4;--card:#fffdf6;--ink:#2c2417;--mut:#7a6c55;--acc:#9a5b1e;--acc2:#1e6f5c;--line:#ddd0b8}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 6px;text-align:center}
+h1{margin:0;font-size:clamp(1.5rem,5vw,2.3rem)}
+h1 .en{color:var(--acc);font-size:.62em;display:block;letter-spacing:.12em}
+.sub{color:var(--mut);max-width:720px;margin:8px auto 0}
+main{max-width:1080px;margin:0 auto;padding:14px 14px 30px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 10px;font-size:1.1rem;color:var(--acc)}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:grid;gap:4px;font-size:.85rem;color:var(--mut)}
+select,input[type=number]{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:1rem;min-width:0}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:1rem;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;color:var(--acc2);border:1px solid var(--acc2)}
+button.on{background:var(--acc2)}
+button:disabled{opacity:.45;cursor:default}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#e9e2cf;touch-action:manipulation}
+#map{cursor:crosshair;max-width:760px;margin:0 auto}
+#profile{max-width:760px;margin:0 auto;background:#fff}
+.hint{color:var(--mut);font-size:.85rem;margin:8px 0 0}
+.chk{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:.95rem}
+.readout{font-variant-numeric:tabular-nums;background:#f7f1de;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.quizQ{font-size:1.12rem;font-weight:700;margin:6px 0}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.feedback{min-height:1.6em;font-weight:700}
+.feedback.good{color:var(--acc2)} .feedback.bad{color:#b03a2e}
+.score{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.score b{color:var(--acc);font-size:1.2rem}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:.88rem;margin-top:8px}
+ul.tips{margin:0;padding-left:1.2em} ul.tips li{margin:6px 0}
+footer{max-width:1080px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:.85rem}
+code{color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <h1>等高線判讀訓練<span class="en">CONTOUR READER</span></h1>
+  <p class="sub">用合成地形練習讀等高線圖：找山峰、山谷、鞍部與山脊，估計海拔，判斷哪裡最陡。地形由種子亂數即時生成（<strong>合成地形，非真實地點</strong>），等高線以 marching squares 演算法繪製。</p>
+</header>
+<main>
+  <section class="card">
+    <h2>① 地形與圖層</h2>
+    <div class="controls">
+      <label>地形種子 Seed
+        <input id="inSeed" type="number" value="20261214" step="1">
+      </label>
+      <button id="btnSeed" type="button">套用種子</button>
+      <button id="btnRandom" type="button" class="ghost">🎲 隨機新地形</button>
+      <label>等高距 Interval
+        <select id="selInterval">
+          <option value="25">25 m</option>
+          <option value="50" selected>50 m</option>
+          <option value="100">100 m</option>
+          <option value="200">200 m</option>
+        </select>
+      </label>
+      <label class="chk"><input id="chkTint" type="checkbox" checked> 分層設色</label>
+      <label class="chk"><input id="chkShade" type="checkbox" checked> 暈渲陰影</label>
+      <label class="chk"><input id="chkLabels" type="checkbox" checked> 計曲線標高</label>
+      <label class="chk"><input id="chkRiver" type="checkbox"> 顯示河流（最陡下降路徑）</label>
+    </div>
+    <p class="hint" id="terrainInfo">—</p>
+  </section>
+
+  <section class="card">
+    <div class="tabs">
+      <button id="tabExplore" type="button" class="on">🧭 探索模式</button>
+      <button id="tabQuiz" type="button" class="ghost">📝 測驗模式</button>
+      <button id="btnProfile" type="button" class="ghost">📈 剖面線工具：關</button>
+    </div>
+    <p class="hint" id="modeHint">移動滑鼠（或手指點按）查看任意位置的海拔與坡度；開啟剖面線工具後，在圖上點兩點即可畫出地形剖面。</p>
+    <canvas id="map" width="760" height="760" aria-label="等高線地圖"></canvas>
+    <div class="legend">
+      <span>— 一般等高線（首曲線）</span><span><b>━</b> 計曲線（每 5 條加粗並標高）</span>
+      <span style="color:#1e6f5c">●</span><span>標記點</span>
+      <span style="color:#2471a3">━</span><span>河流路徑</span>
+      <span>圖幅 12 km × 12 km，北在上方 ↑</span>
+    </div>
+    <div class="readout" id="readout">將游標移到地圖上查看海拔…</div>
+  </section>
+
+  <section class="card" id="profileCard" hidden>
+    <h2>地形剖面 Profile</h2>
+    <canvas id="profile" width="760" height="260" aria-label="地形剖面圖"></canvas>
+    <p class="hint" id="profileInfo">—</p>
+  </section>
+
+  <section class="card" id="quizCard" hidden>
+    <h2>測驗</h2>
+    <div class="score">
+      <span>題數 <b id="scAsked">0</b></span>
+      <span>答對 <b id="scCorrect">0</b></span>
+      <span>正確率 <b id="scRate">—</b></span>
+      <span>連勝 <b id="scStreak">0</b></span>
+      <span>最佳連勝 <b id="scBest">0</b></span>
+    </div>
+    <p class="quizQ" id="quizQ">按「出題」開始。</p>
+    <div class="opts" id="quizOpts"></div>
+    <div class="controls" id="quizInputRow" hidden>
+      <label>你的估計海拔（m）
+        <input id="inGuess" type="number" step="10" placeholder="例如 1850">
+      </label>
+      <button id="btnGuess" type="button">送出估計</button>
+    </div>
+    <p class="feedback" id="quizFeedback"></p>
+    <div class="controls">
+      <button id="btnNextQ" type="button">出題</button>
+      <button id="btnResetScore" type="button" class="ghost">重置成績</button>
+    </div>
+    <p class="hint">題型：辨識地形（山峰／山谷／鞍部／山脊）、點出最高點、估計標記點海拔（容許誤差 ±1 個等高距）、判斷哪個標記點坡度最陡。</p>
+  </section>
+
+  <section class="card">
+    <h2>判讀要訣</h2>
+    <ul class="tips">
+      <li><strong>山峰</strong>：等高線形成同心閉合圈，越往內海拔越高；<strong>窪地</strong>則越往內越低（真實地圖會加示坡線，本圖以分層設色輔助）。</li>
+      <li><strong>山谷與河流 V 字法則</strong>：等高線穿越山谷／河流時會彎成 V 字，<strong>V 的尖端指向上游（海拔較高處）</strong>，河流則沿 V 尖的反方向往低處流。勾選「顯示河流」可對照最陡下降路徑與等高線的彎折。</li>
+      <li><strong>山脊</strong>：等高線彎成 U／V 字但尖端指向低處，是分水嶺；<strong>鞍部</strong>是兩座山峰之間相對低、但比兩側山谷高的隘口，常是登山路線翻越點。</li>
+      <li><strong>坡度</strong>：等高線越密集坡越陡，越稀疏越平緩；坡度 ≈ 等高距 ÷ 等高線水平間距。</li>
+      <li><strong>估計海拔</strong>：先找最近的計曲線標高，再數等高線條數 × 等高距；兩線之間用內插估計。</li>
+    </ul>
+  </section>
+</main>
+<footer>
+  <p><strong>免責聲明</strong>：本網站為非營利、教育用途。地形為種子亂數生成的<strong>合成地形</strong>，不代表任何真實地點；河流為最陡下降路徑的簡化模擬。等高線判讀技能僅供學習，實際登山請使用官方地圖、GPS 與最新路況資訊，並評估自身能力與天氣。</p>
+</footer>
+
+<script>
+"use strict";
+/* ================= 純函數核心 ================= */
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+function mulberry32(seed){
+  var a=seed>>>0;
+  return function(){
+    a|=0;a=a+0x6D2B79F5|0;
+    var t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;
+    return((t^t>>>14)>>>0)/4294967296;
+  };
+}
+var SIZE=129, EXTENT_M=12000; /* 12km x 12km */
+function generateTerrain(seed,size){
+  size=size||SIZE;
+  var rng=mulberry32(seed);
+  var peaks=[],i;
+  var nP=5+Math.floor(rng()*3);
+  for(i=0;i<nP;i++){
+    var cand=null;
+    for(var tries=0;tries<60;tries++){
+      cand={x:.12+rng()*.76,y:.12+rng()*.76,
+        amp:700+rng()*1500,sigma:.10+rng()*.14};
+      if(peaks.every(function(q){return Math.hypot(q.x-cand.x,q.y-cand.y)>=.30;}))break;
+    }
+    peaks.push(cand);
+  }
+  /* 保證至少兩座主峰，讓鞍部存在 */
+  peaks[0].amp=1900+rng()*500;peaks[1].amp=1600+rng()*500;
+  /* 河谷曲線：x = base + sway*sin(...)，沿 y 延伸，挖低 */
+  var river={base:.25+rng()*.5,sway:.08+rng()*.12,phase:rng()*6.28,depth:220+rng()*160,width:.035+rng()*.03};
+  /* value-noise 晶格（fBm） */
+  var lattices=[];
+  [4,8,16,32].forEach(function(n){
+    var g=[];for(var k=0;k<(n+1)*(n+1);k++)g.push(rng()*2-1);
+    lattices.push({n:n,g:g});
+  });
+  function noise(u,v){
+    var sum=0,amp=1,tot=0;
+    lattices.forEach(function(L){
+      var x=Math.min(u,.999999)*L.n,y=Math.min(v,.999999)*L.n,x0=Math.floor(x),y0=Math.floor(y);
+      var fx=x-x0,fy=y-y0,sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
+      var n=L.n+1;
+      var v00=L.g[y0*n+x0],v10=L.g[y0*n+x0+1],v01=L.g[(y0+1)*n+x0],v11=L.g[(y0+1)*n+x0+1];
+      sum+=amp*((v00+(v10-v00)*sx)+((v01+(v11-v01)*sx)-(v00+(v10-v00)*sx))*sy);
+      tot+=amp;amp*=.5;
+    });
+    return sum/tot;
+  }
+  var data=new Float64Array(size*size),min=Infinity,max=-Infinity;
+  for(var gy=0;gy<size;gy++)for(var gx=0;gx<size;gx++){
+    var u=gx/(size-1),v=gy/(size-1),pk=0;
+    peaks.forEach(function(p){
+      var dx=u-p.x,dy=v-p.y;
+      /* 取最大值而非疊加，避免山峰重疊堆出不合理高度、保留獨立山頭與鞍部 */
+      pk=Math.max(pk,p.amp*Math.exp(-(dx*dx+dy*dy)/(2*p.sigma*p.sigma)));
+    });
+    var e=450+pk;
+    var rx=river.base+river.sway*Math.sin(v*5.2+river.phase);
+    var rd=Math.abs(u-rx);
+    e-=river.depth*Math.exp(-(rd*rd)/(2*river.width*river.width))*(1-v*.35);
+    e+=noise(u,v)*200;
+    data[gy*size+gx]=e;
+    if(e<min)min=e;if(e>max)max=e;
+  }
+  return {seed:seed,size:size,data:data,min:min,max:max,extentM:EXTENT_M};
+}
+function sampleElevation(t,gx,gy){
+  var s=t.size;
+  gx=clamp(gx,0,s-1);gy=clamp(gy,0,s-1);
+  var x0=Math.floor(gx),y0=Math.floor(gy);
+  var x1=Math.min(x0+1,s-1),y1=Math.min(y0+1,s-1);
+  var fx=gx-x0,fy=gy-y0,d=t.data;
+  var top=d[y0*s+x0]+(d[y0*s+x1]-d[y0*s+x0])*fx;
+  var bot=d[y1*s+x0]+(d[y1*s+x1]-d[y1*s+x0])*fx;
+  return top+(bot-top)*fy;
+}
+function cellM(t){return t.extentM/(t.size-1);}
+function gradientAt(t,gx,gy){ /* 回傳 {gx,gy} 單位 m/m（gy 向南為正，與格點列方向一致） */
+  var h=1,c=cellM(t);
+  var dx=(sampleElevation(t,gx+h,gy)-sampleElevation(t,gx-h,gy))/(2*h*c);
+  var dy=(sampleElevation(t,gx,gy+h)-sampleElevation(t,gx,gy-h))/(2*h*c);
+  return {gx:dx,gy:dy,mag:Math.hypot(dx,dy),slopeDeg:Math.atan(Math.hypot(dx,dy))*180/Math.PI};
+}
+/* Marching squares：回傳線段陣列 [[x1,y1,x2,y2],...]，座標為格點座標 */
+function marchingSquares(data,size,level){
+  var segs=[];
+  function interp(x1,y1,v1,x2,y2,v2){
+    var f=(level-v1)/(v2-v1);
+    return [x1+(x2-x1)*f,y1+(y2-y1)*f];
+  }
+  for(var y=0;y<size-1;y++)for(var x=0;x<size-1;x++){
+    var tl=data[y*size+x],tr=data[y*size+x+1],br=data[(y+1)*size+x+1],bl=data[(y+1)*size+x];
+    var idx=(tl>=level?8:0)|(tr>=level?4:0)|(br>=level?2:0)|(bl>=level?1:0);
+    if(idx===0||idx===15)continue;
+    var T=interp(x,y,tl,x+1,y,tr),R=interp(x+1,y,tr,x+1,y+1,br),
+        B=interp(x,y+1,bl,x+1,y+1,br),L=interp(x,y,tl,x,y+1,bl);
+    function seg(p,q){segs.push([p[0],p[1],q[0],q[1]]);}
+    switch(idx){
+      case 1:case 14:seg(L,B);break;
+      case 2:case 13:seg(B,R);break;
+      case 3:case 12:seg(L,R);break;
+      case 4:case 11:seg(T,R);break;
+      case 6:case 9:seg(T,B);break;
+      case 7:case 8:seg(T,L);break;
+      case 5:{ /* 鞍點歧義：以中心平均決定 */
+        if((tl+tr+br+bl)/4>=level){seg(T,L);seg(B,R);}else{seg(T,R);seg(L,B);}
+        break;}
+      case 10:{
+        if((tl+tr+br+bl)/4>=level){seg(T,R);seg(L,B);}else{seg(T,L);seg(B,R);}
+        break;}
+    }
+  }
+  return segs;
+}
+function contourLevels(t,interval){
+  var lv=[],start=Math.ceil(t.min/interval)*interval;
+  for(var v=start;v<=t.max;v+=interval)lv.push(v);
+  return lv;
+}
+function isIndexLevel(level,interval){return Math.round(level/interval)%5===0;}
+/* 地形特徵偵測 */
+function argmax(t){
+  var bi=0;for(var i=1;i<t.data.length;i++)if(t.data[i]>t.data[bi])bi=i;
+  return {x:bi%t.size,y:Math.floor(bi/t.size),elev:t.data[bi]};
+}
+function localMaxima(t,radius,minSep){
+  var s=t.size,out=[];
+  for(var y=radius;y<s-radius;y++)for(var x=radius;x<s-radius;x++){
+    var v=t.data[y*s+x],ok=true;
+    for(var dy=-radius;dy<=radius&&ok;dy++)for(var dx=-radius;dx<=radius;dx++){
+      if((dx||dy)&&t.data[(y+dy)*s+x+dx]>v){ok=false;break;}
+    }
+    if(ok)out.push({x:x,y:y,elev:v});
+  }
+  out.sort(function(a,b){return b.elev-a.elev;});
+  var kept=[];
+  out.forEach(function(p){
+    if(kept.every(function(q){return Math.hypot(p.x-q.x,p.y-q.y)>=minSep;}))kept.push(p);
+  });
+  return kept;
+}
+function findFeatures(t){
+  var s=t.size,peak=argmax(t);
+  var maxima=localMaxima(t,6,26);
+  var p2=maxima.filter(function(p){return Math.hypot(p.x-peak.x,p.y-peak.y)>=26;})[0]||peak;
+  /* 鞍部：兩主峰連線上的最低點（避開端點） */
+  var saddle=null;
+  for(var f=.18;f<=.82;f+=.01){
+    var x=peak.x+(p2.x-peak.x)*f,y=peak.y+(p2.y-peak.y)*f;
+    var e=sampleElevation(t,x,y);
+    if(!saddle||e<saddle.elev)saddle={x:x,y:y,elev:e};
+  }
+  /* 山脊點：主峰往鞍部 1/3 處 */
+  var ridge={x:peak.x+(saddle.x-peak.x)/3,y:peak.y+(saddle.y-peak.y)/3};
+  ridge.elev=sampleElevation(t,ridge.x,ridge.y);
+  /* 山谷點：內部最低的局部低點（半徑 5 內最低，離邊界至少 10） */
+  var valley=null;
+  for(var y=10;y<s-10;y++)for(var x=10;x<s-10;x++){
+    var v=t.data[y*s+x],ok=true;
+    for(var dy=-5;dy<=5&&ok;dy++)for(var dx=-5;dx<=5;dx++)
+      if((dx||dy)&&t.data[(y+dy)*s+x+dx]<v){ok=false;break;}
+    if(ok&&(!valley||v<valley.elev))valley={x:x,y:y,elev:v};
+  }
+  if(!valley){ /* 後備：內部全域最低 */
+    valley={x:10,y:10,elev:Infinity};
+    for(var y2=10;y2<s-10;y2++)for(var x2=10;x2<s-10;x2++)
+      if(t.data[y2*s+x2]<valley.elev)valley={x:x2,y:y2,elev:t.data[y2*s+x2]};
+  }
+  return {peak:peak,secondPeak:p2,saddle:saddle,ridge:ridge,valley:valley,maxima:maxima};
+}
+/* 依 Hessian 分類任意點（合成場測試用） */
+function classifyPoint(t,gx,gy){
+  var h=2;
+  var c=sampleElevation(t,gx,gy);
+  var exx=(sampleElevation(t,gx+h,gy)-2*c+sampleElevation(t,gx-h,gy))/(h*h);
+  var eyy=(sampleElevation(t,gx,gy+h)-2*c+sampleElevation(t,gx,gy-h))/(h*h);
+  var exy=(sampleElevation(t,gx+h,gy+h)-sampleElevation(t,gx+h,gy-h)
+          -sampleElevation(t,gx-h,gy+h)+sampleElevation(t,gx-h,gy-h))/(4*h*h);
+  var tr=exx+eyy,det=exx*eyy-exy*exy;
+  var disc=Math.sqrt(Math.max(0,tr*tr/4-det));
+  var l1=tr/2+disc,l2=tr/2-disc; /* l1>=l2 */
+  var g=gradientAt(t,gx,gy);
+  var eps=1e-9;
+  if(det<-eps&&g.mag<0.6)return "saddle";
+  if(l1<-eps&&g.mag<0.6)return "peak";
+  if(l2>eps&&g.mag<0.6)return "valley";
+  if(l2<-eps&&Math.abs(l1)<=Math.abs(l2)*0.35)return "ridge";
+  if(l1>eps&&Math.abs(l2)<=l1*0.35)return "valley";
+  return "slope";
+}
+/* 最陡下降（河流路徑） */
+function descentPath(t,sx,sy,maxSteps){
+  var path=[{x:sx,y:sy}],x=sx,y=sy;
+  for(var i=0;i<(maxSteps||2000);i++){
+    var cur=sampleElevation(t,x,y),best=null,bv=cur;
+    for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){
+      if(!dx&&!dy)continue;
+      var nx=x+dx,ny=y+dy;
+      if(nx<0||ny<0||nx>t.size-1||ny>t.size-1)continue;
+      var v=sampleElevation(t,nx,ny);
+      if(v<bv-1e-9){bv=v;best={x:nx,y:ny};}
+    }
+    if(!best)break;
+    x=best.x;y=best.y;path.push({x:x,y:y});
+    if(x<=0||y<=0||x>=t.size-1||y>=t.size-1)break;
+  }
+  return path;
+}
+function profileSamples(t,a,b,n){
+  n=n||100;var out=[],dist=Math.hypot(b.x-a.x,b.y-a.y)*cellM(t);
+  for(var i=0;i<=n;i++){
+    var f=i/n;
+    out.push({distM:dist*f,elev:sampleElevation(t,a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f)});
+  }
+  return out;
+}
+/* 測驗判分（純函數） */
+function gradeClickHighest(t,gx,gy,interval){
+  return sampleElevation(t,gx,gy)>=t.max-interval;
+}
+function gradeElevation(trueElev,guess,interval){
+  return Math.abs(guess-trueElev)<=interval;
+}
+function steepestIndex(t,points){
+  var bi=0,bv=-1;
+  points.forEach(function(p,i){
+    var m=gradientAt(t,p.x,p.y).mag;
+    if(m>bv){bv=m;bi=i;}
+  });
+  return bi;
+}
+var LANDFORMS={peak:"山峰",valley:"山谷",saddle:"鞍部",ridge:"山脊"};
+function gradeLandform(answerKey,chosenKey){return answerKey===chosenKey;}
+
+/* ================= 狀態與 UI ================= */
+var state={terrain:null,features:null,interval:50,mode:"explore",
+  profileMode:false,profilePts:[],markers:[],quiz:null,
+  score:{asked:0,correct:0,streak:0,best:0},quizRng:mulberry32(1)};
+function $(id){return document.getElementById(id);}
+function ctxOf(id){try{var c=$(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function toPx(g){var c=$("map");return g/(state.terrain.size-1)*c.width;}
+function tintColor(f){ /* f: 0..1 */
+  var stops=[[0,[168,198,150]],[.3,[196,214,150]],[.5,[226,205,150]],
+             [.7,[205,165,110]],[.88,[165,120,85]],[1,[245,242,238]]];
+  for(var i=1;i<stops.length;i++)if(f<=stops[i][0]){
+    var a=stops[i-1],b=stops[i],k=(f-a[0])/(b[0]-a[0]);
+    return a[1].map(function(v,j){return Math.round(v+(b[1][j]-v)*k);});
+  }
+  return stops[stops.length-1][1];
+}
+function drawMap(){
+  var c=$("map"),ctx=ctxOf("map");if(!ctx||!state.terrain)return;
+  var t=state.terrain,W=c.width,cell=W/(t.size-1);
+  ctx.fillStyle="#e9e2cf";ctx.fillRect(0,0,W,W);
+  if($("chkTint").checked){
+    for(var y=0;y<t.size-1;y++)for(var x=0;x<t.size-1;x++){
+      var e=t.data[y*t.size+x],f=clamp((e-t.min)/(t.max-t.min),0,1);
+      var rgb=tintColor(f);
+      if($("chkShade").checked){
+        var g=gradientAt(t,x,y);
+        var shade=clamp(1-(g.gx*.7+g.gy*.7)*1.6,.62,1.25);
+        rgb=rgb.map(function(v){return clamp(Math.round(v*shade),0,255);});
+      }
+      ctx.fillStyle="rgb("+rgb.join(",")+")";
+      ctx.fillRect(x*cell,y*cell,cell+1,cell+1);
+    }
+  }
+  /* 等高線 */
+  var labelSpots=[];
+  contourLevels(t,state.interval).forEach(function(level){
+    var idx=isIndexLevel(level,state.interval);
+    var segs=marchingSquares(t.data,t.size,level);
+    ctx.strokeStyle=idx?"rgba(110,66,20,.95)":"rgba(140,95,45,.65)";
+    ctx.lineWidth=idx?2.2:1;
+    ctx.beginPath();
+    segs.forEach(function(s){
+      ctx.moveTo(toPx(s[0]),toPx(s[1]));ctx.lineTo(toPx(s[2]),toPx(s[3]));
+    });
+    ctx.stroke();
+    if(idx&&$("chkLabels").checked){
+      for(var i=0;i<segs.length;i+=7){
+        var s=segs[i],mx=toPx((s[0]+s[2])/2),my=toPx((s[1]+s[3])/2);
+        if(labelSpots.every(function(p){return Math.hypot(p[0]-mx,p[1]-my)>95;})){
+          labelSpots.push([mx,my]);
+          var ang=Math.atan2(toPx(s[3])-toPx(s[1]),toPx(s[2])-toPx(s[0]));
+          if(ang>Math.PI/2)ang-=Math.PI;if(ang<-Math.PI/2)ang+=Math.PI;
+          ctx.save();ctx.translate(mx,my);ctx.rotate(ang);
+          ctx.font="bold 12px system-ui";ctx.textAlign="center";
+          ctx.fillStyle="rgba(255,253,246,.85)";
+          var txt=String(Math.round(level));
+          ctx.fillRect(-ctx.measureText(txt).width/2-2,-8,ctx.measureText(txt).width+4,14);
+          ctx.fillStyle="#6e4214";ctx.fillText(txt,0,4);ctx.restore();
+        }
+      }
+    }
+  });
+  if($("chkRiver").checked){
+    var p=state.features.peak;
+    var path=descentPath(t,clamp(p.x+6,0,t.size-1),clamp(p.y+6,0,t.size-1));
+    ctx.strokeStyle="#2471a3";ctx.lineWidth=2.5;ctx.beginPath();
+    path.forEach(function(pt,i){i?ctx.lineTo(toPx(pt.x),toPx(pt.y)):ctx.moveTo(toPx(pt.x),toPx(pt.y));});
+    ctx.stroke();
+  }
+  /* 剖面線 */
+  if(state.profilePts.length){
+    ctx.strokeStyle="#b03a2e";ctx.lineWidth=2;ctx.setLineDash([7,5]);ctx.beginPath();
+    state.profilePts.forEach(function(pt,i){i?ctx.lineTo(toPx(pt.x),toPx(pt.y)):ctx.moveTo(toPx(pt.x),toPx(pt.y));});
+    ctx.stroke();ctx.setLineDash([]);
+    state.profilePts.forEach(function(pt){dot(ctx,toPx(pt.x),toPx(pt.y),"#b03a2e","");});
+  }
+  state.markers.forEach(function(m){dot(ctx,toPx(m.x),toPx(m.y),"#1e6f5c",m.label||"");});
+  /* 指北針與比例尺 */
+  ctx.fillStyle="#2c2417";ctx.font="bold 15px system-ui";ctx.textAlign="center";
+  ctx.fillText("N ↑",W-34,26);
+  var km2=2/12*W;
+  ctx.fillRect(16,W-22,km2/2,5);ctx.fillStyle="#fffdf6";ctx.fillRect(16+km2/2,W-22,km2/2,5);
+  ctx.strokeStyle="#2c2417";ctx.lineWidth=1;ctx.strokeRect(16,W-22,km2,5);
+  ctx.fillStyle="#2c2417";ctx.font="12px system-ui";
+  ctx.fillText("0",16,W-28);ctx.fillText("1 km",16+km2/2,W-28);ctx.fillText("2 km",16+km2,W-28);
+}
+function dot(ctx,x,y,color,label){
+  ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,8,0,7);ctx.fill();
+  ctx.strokeStyle="#fff";ctx.lineWidth=2.5;ctx.stroke();
+  if(label){ctx.fillStyle="#fff";ctx.font="bold 11px system-ui";ctx.textAlign="center";ctx.fillText(label,x,y+4);}
+}
+function drawProfile(){
+  var a=state.profilePts[0],b=state.profilePts[1];
+  if(!a||!b)return;
+  var samples=profileSamples(state.terrain,a,b,120);
+  $("profileCard").hidden=false;
+  var c=$("profile"),ctx=ctxOf("profile");
+  var dist=samples[samples.length-1].distM;
+  var lo=Math.min.apply(null,samples.map(function(s){return s.elev;}));
+  var hi=Math.max.apply(null,samples.map(function(s){return s.elev;}));
+  var gain=0,loss=0;
+  for(var i=1;i<samples.length;i++){
+    var d=samples[i].elev-samples[i-1].elev;
+    if(d>0)gain+=d;else loss-=d;
+  }
+  $("profileInfo").textContent="剖面長 "+(dist/1000).toFixed(2)+" km；起點海拔 "+
+    Math.round(samples[0].elev)+" m，終點 "+Math.round(samples[samples.length-1].elev)+
+    " m；最高 "+Math.round(hi)+" m，最低 "+Math.round(lo)+" m；累計爬升 "+
+    Math.round(gain)+" m、下降 "+Math.round(loss)+" m。（垂直方向已放大，坡度觀感比實際陡）";
+  if(!ctx)return;
+  var W=c.width,H=c.height,padL=52,padR=14,padT=14,padB=30;
+  ctx.clearRect(0,0,W,H);
+  var yLo=Math.floor((lo-60)/100)*100,yHi=Math.ceil((hi+60)/100)*100;
+  var X=function(d){return padL+(W-padL-padR)*(dist?d/dist:0);};
+  var Y=function(e){return padT+(H-padT-padB)*(1-(e-yLo)/(yHi-yLo));};
+  ctx.strokeStyle="#ddd0b8";ctx.fillStyle="#7a6c55";ctx.font="12px system-ui";ctx.textAlign="right";
+  for(var e=yLo;e<=yHi;e+=Math.max(100,Math.round((yHi-yLo)/5/100)*100)){
+    ctx.beginPath();ctx.moveTo(padL,Y(e));ctx.lineTo(W-padR,Y(e));ctx.stroke();
+    ctx.fillText(e+" m",padL-6,Y(e)+4);
+  }
+  ctx.textAlign="center";
+  for(var k=0;k<=4;k++)ctx.fillText((dist*k/4/1000).toFixed(1)+" km",X(dist*k/4),H-10);
+  ctx.beginPath();
+  samples.forEach(function(s,i){i?ctx.lineTo(X(s.distM),Y(s.elev)):ctx.moveTo(X(s.distM),Y(s.elev));});
+  ctx.lineTo(X(dist),Y(yLo));ctx.lineTo(X(0),Y(yLo));ctx.closePath();
+  ctx.fillStyle="rgba(154,91,30,.28)";ctx.fill();
+  ctx.beginPath();
+  samples.forEach(function(s,i){i?ctx.lineTo(X(s.distM),Y(s.elev)):ctx.moveTo(X(s.distM),Y(s.elev));});
+  ctx.strokeStyle="#9a5b1e";ctx.lineWidth=2.5;ctx.stroke();
+}
+function setTerrain(seed){
+  state.terrain=generateTerrain(seed);
+  state.features=findFeatures(state.terrain);
+  state.profilePts=[];state.markers=[];state.quiz=null;
+  $("profileCard").hidden=true;
+  var t=state.terrain,f=state.features;
+  $("terrainInfo").textContent="種子 "+seed+"：合成地形海拔範圍 "+Math.round(t.min)+" ~ "+
+    Math.round(t.max)+" m，最高峰約 "+Math.round(f.peak.elev)+" m，鞍部約 "+
+    Math.round(f.saddle.elev)+" m。等高距 "+state.interval+" m，計曲線每 "+
+    (state.interval*5)+" m 一條。";
+  $("readout").textContent="將游標移到地圖上查看海拔…";
+  drawMap();
+}
+/* ---- 測驗 ---- */
+function updateScore(){
+  var s=state.score;
+  $("scAsked").textContent=s.asked;$("scCorrect").textContent=s.correct;
+  $("scRate").textContent=s.asked?Math.round(s.correct/s.asked*100)+"%":"—";
+  $("scStreak").textContent=s.streak;$("scBest").textContent=s.best;
+}
+function recordAnswer(correct,msg){
+  var s=state.score;s.asked++;
+  if(correct){s.correct++;s.streak++;s.best=Math.max(s.best,s.streak);}
+  else s.streak=0;
+  updateScore();
+  var fb=$("quizFeedback");
+  fb.textContent=(correct?"✅ 答對了！":"❌ 不對。")+msg;
+  fb.className="feedback "+(correct?"good":"bad");
+  if(state.quiz)state.quiz.answered=true;
+}
+function shuffle(rng,arr){
+  arr=arr.slice();
+  for(var i=arr.length-1;i>0;i--){var j=Math.floor(rng()*(i+1));var t=arr[i];arr[i]=arr[j];arr[j]=t;}
+  return arr;
+}
+function newQuestion(){
+  var rng=state.quizRng,t=state.terrain,f=state.features;
+  var types=["landform","highest","elevation","steepest"];
+  var type=types[Math.floor(rng()*types.length)];
+  state.markers=[];$("quizOpts").innerHTML="";$("quizInputRow").hidden=true;
+  $("quizFeedback").textContent="";$("quizFeedback").className="feedback";
+  var q={type:type,answered:false};
+  if(type==="landform"){
+    var keys=Object.keys(LANDFORMS);
+    var key=keys[Math.floor(rng()*keys.length)];
+    var pt=f[key];
+    q.answer=key;
+    state.markers=[{x:pt.x,y:pt.y,label:"?"}];
+    $("quizQ").textContent="地圖上標記點（?）是什麼地形？";
+    shuffle(rng,keys).forEach(function(k){
+      var b=document.createElement("button");b.type="button";b.textContent=LANDFORMS[k];
+      b.addEventListener("click",function(){
+        if(q.answered)return;
+        recordAnswer(gradeLandform(q.answer,k),
+          "標記點是"+LANDFORMS[q.answer]+"（海拔約 "+Math.round(pt.elev)+" m）。");
+      });
+      $("quizOpts").appendChild(b);
+    });
+  }else if(type==="highest"){
+    $("quizQ").textContent="請在地圖上點出全圖最高點的位置（海拔在最高點 "+state.interval+" m 以內算對）。";
+  }else if(type==="elevation"){
+    var gx=14+rng()*(t.size-28),gy=14+rng()*(t.size-28);
+    q.trueElev=sampleElevation(t,gx,gy);
+    state.markers=[{x:gx,y:gy,label:"?"}];
+    $("quizQ").textContent="估計標記點（?）的海拔（容許誤差 ±"+state.interval+" m）。先找計曲線標高，再數等高線。";
+    $("quizInputRow").hidden=false;$("inGuess").value="";
+  }else{ /* steepest */
+    var pts=[],guard=0;
+    while(pts.length<3&&guard++<200){
+      var px=12+rng()*(t.size-24),py=12+rng()*(t.size-24);
+      if(pts.every(function(p){return Math.hypot(p.x-px,p.y-py)>30;}))pts.push({x:px,y:py});
+    }
+    q.points=pts;q.answer=steepestIndex(t,pts);
+    var labels=["A","B","C"];
+    state.markers=pts.map(function(p,i){return{x:p.x,y:p.y,label:labels[i]};});
+    $("quizQ").textContent="A、B、C 三個標記點中，哪一處坡度最陡？（看等高線密集程度）";
+    labels.forEach(function(lb,i){
+      var b=document.createElement("button");b.type="button";b.textContent=lb+" 點";
+      b.addEventListener("click",function(){
+        if(q.answered)return;
+        var degs=pts.map(function(p){return gradientAt(t,p.x,p.y).slopeDeg.toFixed(0)+"°";}).join("、");
+        recordAnswer(i===q.answer,"最陡的是 "+labels[q.answer]+" 點（三點坡度 A/B/C 約 "+degs+"）。");
+      });
+      $("quizOpts").appendChild(b);
+    });
+  }
+  state.quiz=q;
+  drawMap();
+  return q;
+}
+function mapGridPos(ev){
+  var c=$("map"),r=c.getBoundingClientRect();
+  if(!r.width)return null;
+  var s=state.terrain.size;
+  return {x:clamp((ev.clientX-r.left)/r.width,0,1)*(s-1),
+          y:clamp((ev.clientY-r.top)/r.height,0,1)*(s-1)};
+}
+function init(){
+  state.quizRng=mulberry32((Date.now()%1000000000)||1);
+  $("btnSeed").addEventListener("click",function(){
+    setTerrain(parseInt($("inSeed").value,10)||0);
+  });
+  $("btnRandom").addEventListener("click",function(){
+    var seed=Math.floor(Math.random()*100000000);
+    $("inSeed").value=seed;setTerrain(seed);
+  });
+  $("selInterval").addEventListener("change",function(){
+    state.interval=+$("selInterval").value;setTerrain(state.terrain.seed);
+  });
+  ["chkTint","chkShade","chkLabels","chkRiver"].forEach(function(id){
+    $(id).addEventListener("change",drawMap);
+  });
+  $("tabExplore").addEventListener("click",function(){setMode("explore");});
+  $("tabQuiz").addEventListener("click",function(){setMode("quiz");});
+  function setMode(m){
+    state.mode=m;
+    $("quizCard").hidden=m!=="quiz";
+    $("tabExplore").className=m==="explore"?"on":"ghost";
+    $("tabQuiz").className=m==="quiz"?"on":"ghost";
+    $("modeHint").textContent=m==="quiz"
+      ?"依下方題目作答：有些題目要點地圖，有些按選項或輸入估計值。"
+      :"移動滑鼠（或手指點按）查看任意位置的海拔與坡度；開啟剖面線工具後，在圖上點兩點即可畫出地形剖面。";
+    if(m==="quiz"&&!state.quiz)newQuestion();
+    if(m==="explore"){state.markers=[];drawMap();}
+  }
+  $("btnProfile").addEventListener("click",function(){
+    state.profileMode=!state.profileMode;
+    state.profilePts=[];
+    this.textContent="📈 剖面線工具："+(state.profileMode?"開（點兩點）":"關");
+    this.className=state.profileMode?"on":"ghost";
+    drawMap();
+  });
+  var map=$("map");
+  map.addEventListener("pointermove",function(ev){
+    var p=mapGridPos(ev);if(!p)return;
+    var t=state.terrain,e=sampleElevation(t,p.x,p.y),g=gradientAt(t,p.x,p.y);
+    $("readout").textContent="位置：距西緣 "+(p.x*cellM(t)/1000).toFixed(2)+" km、距北緣 "+
+      (p.y*cellM(t)/1000).toFixed(2)+" km｜海拔約 "+Math.round(e)+" m｜坡度約 "+
+      g.slopeDeg.toFixed(1)+"°（"+Math.round(g.mag*100)+"%）";
+  });
+  map.addEventListener("pointerdown",function(ev){
+    var p=mapGridPos(ev);if(!p)return;
+    if(state.mode==="quiz"&&state.quiz&&state.quiz.type==="highest"&&!state.quiz.answered){
+      var ok=gradeClickHighest(state.terrain,p.x,p.y,state.interval);
+      state.markers=[{x:state.features.peak.x,y:state.features.peak.y,label:"峰"}];
+      drawMap();
+      recordAnswer(ok,"最高峰海拔約 "+Math.round(state.terrain.max)+" m（標記「峰」處），你點的位置海拔約 "+
+        Math.round(sampleElevation(state.terrain,p.x,p.y))+" m。");
+      return;
+    }
+    if(state.profileMode){
+      if(state.profilePts.length>=2)state.profilePts=[];
+      state.profilePts.push(p);
+      drawMap();
+      if(state.profilePts.length===2)drawProfile();
+    }
+  });
+  $("btnGuess").addEventListener("click",function(){
+    var q=state.quiz;
+    if(!q||q.type!=="elevation"||q.answered)return;
+    var guess=parseFloat($("inGuess").value);
+    if(isNaN(guess)){$("quizFeedback").textContent="請先輸入數字。";return;}
+    recordAnswer(gradeElevation(q.trueElev,guess,state.interval),
+      "標記點實際海拔約 "+Math.round(q.trueElev)+" m，你估計 "+Math.round(guess)+" m。");
+  });
+  $("btnNextQ").addEventListener("click",newQuestion);
+  $("btnResetScore").addEventListener("click",function(){
+    state.score={asked:0,correct:0,streak:0,best:0};updateScore();
+  });
+  setTerrain(parseInt($("inSeed").value,10)||20261214);
+  updateScore();
+}
+init();
+
+window.__app={
+  SIZE:SIZE,EXTENT_M:EXTENT_M,mulberry32:mulberry32,generateTerrain:generateTerrain,
+  sampleElevation:sampleElevation,gradientAt:gradientAt,marchingSquares:marchingSquares,
+  contourLevels:contourLevels,isIndexLevel:isIndexLevel,argmax:argmax,
+  localMaxima:localMaxima,findFeatures:findFeatures,classifyPoint:classifyPoint,
+  descentPath:descentPath,profileSamples:profileSamples,
+  gradeClickHighest:gradeClickHighest,gradeElevation:gradeElevation,
+  steepestIndex:steepestIndex,gradeLandform:gradeLandform,LANDFORMS:LANDFORMS,
+  setTerrain:setTerrain,newQuestion:newQuestion,
+  getState:function(){return state;}
+};
+</script>
+</body>
+</html>
